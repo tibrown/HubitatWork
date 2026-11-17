@@ -38,10 +38,11 @@ def mainPage() {
                 input "startDate", "date", title: "Start Date (e.g. Nov 23)", required: false
                 input "endDate", "date", title: "End Date (e.g. Jan 2)", required: false
                 input "onTimeType", "enum", title: "Turn On At", options: ["Sunset", "Time", "Mode"], defaultValue: "Sunset", submitOnChange: true
+                input "onOffsetMinutes", "number", title: "On Offset (minutes)", description: "Delay turning on by this many minutes after the trigger fires. Only used when Turn On At = Mode (0 = immediate).", defaultValue: 0, required: false
                 if (onTimeType == "Time") {
                     input "onTimeVal", "time", title: "On Time"
                 } else if (onTimeType == "Mode") {
-                    input "onMode", "mode", title: "On Mode", multiple: true
+                    input "onMode", "mode", title: "On Mode", multiple: true, submitOnChange: false
                 }
                 input "offTimeType", "enum", title: "Turn Off At", options: ["Time", "Sunrise", "Sunset", "Mode"], defaultValue: "Time", submitOnChange: true
                 if (offTimeType == "Time") {
@@ -199,8 +200,14 @@ def modeHandler(evt) {
     logDebug "Mode changed to ${evt.value}"
     
     if (onTimeType == "Mode" && onMode && evt.value in onMode) {
-        logDebug "Mode matches On Mode. Turning on."
-        scheduledTurnOn()
+        def offsetSec = ((onOffsetMinutes ?: 0) as Integer) * 60
+        if (offsetSec > 0) {
+            logDebug "Mode matches On Mode. Scheduling turn-on in ${onOffsetMinutes} minutes."
+            runIn(offsetSec, scheduledTurnOn)
+        } else {
+            logDebug "Mode matches On Mode. Turning on."
+            scheduledTurnOn()
+        }
     }
     
     if (offTimeType == "Mode" && offMode && evt.value in offMode) {
@@ -316,96 +323,133 @@ def scheduledTurnOff() {
 }
 
 def activateChristmas() {
-    logDebug "========== activateChristmas called at ${new Date()} =========="
-    logDebug "Initial device states:"
-    logDeviceStates(treeSwitches, "Trees")
-    logDeviceStates(mainLights, "MainLights")
-    logDeviceStates(porchLights, "PorchLights")
-    
-    // Turn on trees with verification and retry
-    if (treeSwitches) {
-        turnOnDevicesWithRetry(treeSwitches, "Trees")
+    if (blockReentrant()) return
+    try {
+        logDebug "========== activateChristmas called at ${new Date()} =========="
+        logDebug "Initial device states:"
+        logDeviceStates(treeSwitches, "Trees")
+        logDeviceStates(mainLights, "MainLights")
+        logDeviceStates(porchLights, "PorchLights")
+
+        // Turn on trees with verification and retry
+        if (treeSwitches) {
+            turnOnDevicesWithRetry(treeSwitches, "Trees")
+        }
+
+        // Sync the virtual switch
+        if (christmasTreesSwitch && christmasTreesSwitch.currentValue("switch") != "on") {
+            atomicState.syncingTreesSwitch = true
+            christmasTreesSwitch.on()
+            runIn(2, clearTreesSwitchSync)
+        }
+
+        // Check Rain for Outdoor Lights
+        if (rainSensor && rainSensor.currentValue("switch") == "on") {
+            logDebug "Rain sensor is on, skipping outdoor lights"
+            if (notificationDevices) notificationDevices.deviceNotification("Christmas lights not coming on because it is raining")
+            // Ensure outdoor lights and virtual switch are off if it's raining
+            if (mainLights) {
+                turnOffDevicesWithRetry(mainLights, "MainLights")
+            }
+            if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "off") {
+                atomicState.syncingLightsSwitch = true
+                christmasLightsSwitch.off()
+                runIn(2, clearLightsSwitchSync)
+            }
+            return
+        }
+
+        // Turn on Outdoor Lights (if not raining) with verification and retry
+        if (mainLights) {
+            turnOnDevicesWithRetry(mainLights, "MainLights")
+        }
+
+        // Sync the virtual switch
+        if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "on") {
+            atomicState.syncingLightsSwitch = true
+            christmasLightsSwitch.on()
+            runIn(2, clearLightsSwitchSync)
+        }
+
+        // Handle Porch Lights
+        runIn(300, turnOffPorch)
+
+        logDebug "========== activateChristmas completed =========="
+    } finally {
+        finishOperation()
     }
-    
-    // Sync the virtual switch
-    if (christmasTreesSwitch && christmasTreesSwitch.currentValue("switch") != "on") {
-        atomicState.syncingTreesSwitch = true
-        christmasTreesSwitch.on()
-        runIn(2, clearTreesSwitchSync)
-    }
-    
-    // Check Rain for Outdoor Lights
-    if (rainSensor && rainSensor.currentValue("switch") == "on") {
-        logDebug "Rain sensor is on, skipping outdoor lights"
-        if (notificationDevices) notificationDevices.deviceNotification("Christmas lights not coming on because it is raining")
-        // Ensure outdoor lights and virtual switch are off if it's raining
+}
+
+def deactivateChristmas() {
+    if (blockReentrant()) return
+    try {
+        logDebug "========== deactivateChristmas called at ${new Date()} =========="
+        logDebug "Initial device states:"
+        logDeviceStates(treeSwitches, "Trees")
+        logDeviceStates(mainLights, "MainLights")
+        logDeviceStates(porchLights, "PorchLights")
+
+        // Turn off trees with verification and retry
+        if (treeSwitches) {
+            turnOffDevicesWithRetry(treeSwitches, "Trees")
+        }
+
+        // Sync the virtual switch
+        if (christmasTreesSwitch && christmasTreesSwitch.currentValue("switch") != "off") {
+            atomicState.syncingTreesSwitch = true
+            christmasTreesSwitch.off()
+            runIn(2, clearTreesSwitchSync)
+        }
+
+        // Turn off Outdoor Lights with verification and retry
         if (mainLights) {
             turnOffDevicesWithRetry(mainLights, "MainLights")
         }
+
+        // Sync the virtual switch
         if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "off") {
             atomicState.syncingLightsSwitch = true
             christmasLightsSwitch.off()
             runIn(2, clearLightsSwitchSync)
         }
-        return
-    }
 
-    // Turn on Outdoor Lights (if not raining) with verification and retry
-    if (mainLights) {
-        turnOnDevicesWithRetry(mainLights, "MainLights")
+        // Restore Porch Lights with verification
+        if (porchLights) {
+            logDebug "Restoring porch lights"
+            turnOnDevicesWithRetry(porchLights, "PorchLights")
+        }
+
+        logDebug "========== deactivateChristmas completed =========="
+    } finally {
+        finishOperation()
     }
-    
-    // Sync the virtual switch
-    if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "on") {
-        atomicState.syncingLightsSwitch = true
-        christmasLightsSwitch.on()
-        runIn(2, clearLightsSwitchSync)
-    }
-    
-    // Handle Porch Lights
-    runIn(300, turnOffPorch)
-    
-    logDebug "========== activateChristmas completed =========="
 }
 
-def deactivateChristmas() {
-    logDebug "========== deactivateChristmas called at ${new Date()} =========="
-    logDebug "Initial device states:"
-    logDeviceStates(treeSwitches, "Trees")
-    logDeviceStates(mainLights, "MainLights")
-    logDeviceStates(porchLights, "PorchLights")
-    
-    // Turn off trees with verification and retry
-    if (treeSwitches) {
-        turnOffDevicesWithRetry(treeSwitches, "Trees")
+// Re-entry guard + cooldown for activateChristmas/deactivateChristmas.
+// These two run as a single-threaded batch of pauseExecution() calls; without a
+// mutual-exclusion lock they could re-trigger each other (a master switch that
+// overlaps a virtual switch, a physical toggle, or the virtual-switch sync path)
+// and oscillate the whole group on/off, blocking the app thread and churning the
+// hub while the settings page cannot open.
+def blockReentrant() {
+    def rightNow = now()
+    // Mutual exclusion while an operation is executing
+    if (atomicState.operationRunning) {
+        logDebug "Ignoring action - another activate/deactivate already in progress"
+        return true
     }
-    
-    // Sync the virtual switch
-    if (christmasTreesSwitch && christmasTreesSwitch.currentValue("switch") != "off") {
-        atomicState.syncingTreesSwitch = true
-        christmasTreesSwitch.off()
-        runIn(2, clearTreesSwitchSync)
+    // Cooldown between ANY activate or deactivate to break tight on/off toggling
+    if (atomicState.lastActionTime && (rightNow - atomicState.lastActionTime) < 5000) {
+        logDebug "Ignoring action - too soon after last operation (cooldown)"
+        return true
     }
-    
-    // Turn off Outdoor Lights with verification and retry
-    if (mainLights) {
-        turnOffDevicesWithRetry(mainLights, "MainLights")
-    }
-    
-    // Sync the virtual switch
-    if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "off") {
-        atomicState.syncingLightsSwitch = true
-        christmasLightsSwitch.off()
-        runIn(2, clearLightsSwitchSync)
-    }
+    atomicState.operationRunning = true
+    atomicState.lastActionTime = rightNow
+    return false
+}
 
-    // Restore Porch Lights with verification
-    if (porchLights) {
-        logDebug "Restoring porch lights"
-        turnOnDevicesWithRetry(porchLights, "PorchLights")
-    }
-    
-    logDebug "========== deactivateChristmas completed =========="
+def finishOperation() {
+    atomicState.operationRunning = false
 }
 
 def turnOffPorch() {
