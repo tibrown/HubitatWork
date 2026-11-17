@@ -98,6 +98,10 @@ def initialize() {
     // Subscribe to virtual control switches for manual override
     if (christmasTreesSwitch) subscribe(christmasTreesSwitch, "switch", treeSwitchHandler)
     if (christmasLightsSwitch) subscribe(christmasLightsSwitch, "switch", lightsSwitchHandler)
+
+    // Subscribe to the rain sensor so a rain-start turns the outdoor lights off
+    // immediately (same gate as the turn-on path)
+    if (rainSensor) subscribe(rainSensor, "switch", rainHandler)
     
     if (enableSchedule) {
         logDebug "Schedule enabled. On Type: $onTimeType"
@@ -292,6 +296,26 @@ def clearTreesSwitchSync() {
 
 def clearLightsSwitchSync() {
     atomicState.syncingLightsSwitch = false
+}
+
+def rainHandler(evt) {
+    logDebug "Rain sensor changed to ${evt.value}"
+    if (evt.value == "on") {
+        logDebug "Rain started - turning off outdoor Christmas lights if on"
+        if (notificationDevices) notificationDevices.deviceNotification("Rain started - turning off Christmas lights")
+        // Turn off outdoor lights with verification/retry
+        if (mainLights) {
+            turnOffDevicesWithRetry(mainLights, "MainLights")
+        }
+        // Sync the virtual switch off (guarded, so it won't re-fire lightsSwitchHandler)
+        if (christmasLightsSwitch && christmasLightsSwitch.currentValue("switch") != "off") {
+            atomicState.syncingLightsSwitch = true
+            christmasLightsSwitch.off()
+            runIn(2, clearLightsSwitchSync)
+        }
+    } else {
+        logDebug "Rain stopped - no action (lights stay off until the next on trigger)"
+    }
 }
 
 def sunsetHandler(evt) {
