@@ -32,7 +32,10 @@ preferences {
 def mainPage() {
     dynamicPage(name: "mainPage", title: "Christmas Control Settings", install: true, uninstall: true) {
         section("<b>═══════════════════════════════════════</b>\n<b>TRIGGERS</b>\n<b>═══════════════════════════════════════</b>") {
-            input "masterSwitch", "capability.switch", title: "Master Switch (Optional)", required: false, multiple: false, description: "A switch to manually control all Christmas devices."
+            input "enableMasterSwitch", "bool", title: "Enable Master Switch?", defaultValue: false, submitOnChange: true, description: "Leave OFF (None) unless you need a dedicated manual master. The schedule alone handles on/off."
+            if (enableMasterSwitch) {
+                input "masterSwitch", "capability.switch", title: "Master Switch", required: false, multiple: false, description: "Dedicated independent switch ONLY. Must NOT be the same as the ChristmasLights/ChristmasTrees virtual switch or any commanded device, or it re-triggers the app and loops."
+            }
             input "enableSchedule", "bool", title: "Enable Schedule?", submitOnChange: true
             if (enableSchedule) {
                 input "startDate", "date", title: "Start Date (e.g. Nov 23)", required: false
@@ -88,8 +91,9 @@ def updated() {
 def initialize() {
     logDebug "initialize called"
     
-    // Subscribe to master switch
-    if (masterSwitch) subscribe(masterSwitch, "switch", switchHandler)
+    // Subscribe to master switch (only when explicitly enabled - None by default to avoid
+    // a master that overlaps a synced/commanded switch, which would re-trigger the app)
+    if (enableMasterSwitch && masterSwitch) subscribe(masterSwitch, "switch", switchHandler)
     
     // Subscribe to virtual control switches for manual override
     if (christmasTreesSwitch) subscribe(christmasTreesSwitch, "switch", treeSwitchHandler)
