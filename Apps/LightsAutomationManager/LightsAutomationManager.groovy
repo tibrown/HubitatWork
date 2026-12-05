@@ -18,7 +18,7 @@ definition(
     name: "Lights Automation Manager",
     namespace: "timbrown",
     author: "Tim Brown",
-    description: "Comprehensive lighting automation managing mode-based schedules, night mode lights, desk lighting, color strips, master controls, and a mode-gated SpecialLights group. Floods handle their own motion detection. v1.2.2",
+    description: "Comprehensive lighting automation managing mode-based schedules, night mode lights, desk lighting, color strips, master controls, a mode-gated SpecialLights group, and two independently mode-controlled generic switch/outlet groups. Floods handle their own motion detection. v1.3.0",
     category: "Lighting",
     iconUrl: "",
     iconX2Url: "",
@@ -119,8 +119,28 @@ def mainPage() {
                 options: ["Morning", "Day", "Evening", "Night", "Away"], multiple: true, required: false
         }
         
-        section("<b>═══════════════════════════════════════</b>\n<b>GENERIC SWITCHES & OUTLETS</b>\n<b>═══════════════════════════════════════</b>") {
-            input "genericSwitches", "capability.switch", title: "Generic Switches/Outlets (mode-controlled)", multiple: true, required: false
+        section("<b>═══════════════════════════════════════</b>\n<b>GENERIC SWITCHES & OUTLETS — LIST 1</b>\n<b>═══════════════════════════════════════</b>") {
+            input "genericSwitches", "capability.switch", title: "Generic Switches/Outlets — List 1 (mode-controlled)",
+                description: "List 1 devices (existing selections carry over from the old single list). Do not also put these devices in List 2, Night Mode Lights, Office Lights, or Special Lights.",
+                multiple: true, required: false
+            input "genericSwitchesOnModes", "enum", title: "Turn ON List 1 when entering:",
+                description: "Modes that turn List 1 ON. To match the old hardcoded behavior: Morning, Evening.",
+                options: ["Morning", "Day", "Evening", "Night", "Away"], multiple: true, required: false
+            input "genericSwitchesOffModes", "enum", title: "Turn OFF List 1 when entering:",
+                description: "Modes that turn List 1 OFF. To match the old hardcoded behavior: Night, Day. A mode in neither list leaves List 1 unchanged (e.g. Away). If a mode is in both lists, ON wins.",
+                options: ["Morning", "Day", "Evening", "Night", "Away"], multiple: true, required: false
+        }
+
+        section("<b>═══════════════════════════════════════</b>\n<b>GENERIC SWITCHES & OUTLETS — LIST 2</b>\n<b>═══════════════════════════════════════</b>") {
+            input "genericSwitches2", "capability.switch", title: "Generic Switches/Outlets — List 2 (mode-controlled)",
+                description: "List 2 devices, controlled independently by their own mode lists below. Do not also put these devices in List 1 or any other light group.",
+                multiple: true, required: false
+            input "genericSwitches2OnModes", "enum", title: "Turn ON List 2 when entering:",
+                description: "Modes that turn List 2 ON.",
+                options: ["Morning", "Day", "Evening", "Night", "Away"], multiple: true, required: false
+            input "genericSwitches2OffModes", "enum", title: "Turn OFF List 2 when entering:",
+                description: "Modes that turn List 2 OFF. A mode in neither list leaves List 2 unchanged. If a mode is in both lists, ON wins.",
+                options: ["Morning", "Day", "Evening", "Night", "Away"], multiple: true, required: false
         }
         
         section("<b>═══════════════════════════════════════</b>\n<b>FLOOD LIGHTS</b>\n<b>═══════════════════════════════════════</b>") {
@@ -209,6 +229,7 @@ def initialize() {
     subscribe(location, "mode", modeHandler)
     subscribe(location, "mode", officeLightsModeHandler)
     subscribe(location, "mode", specialLightsModeHandler)
+    subscribe(location, "mode", genericSwitchesModeHandler)
     
     // Schedule Evening mode advance if configured
     scheduleEveningAdvance()
@@ -253,6 +274,9 @@ def initialize() {
 
     // Apply SpecialLights group based on current mode
     specialLightsModeHandler(null)
+
+    // Apply generic switch lists based on current mode
+    genericSwitchesModeHandler(null)
 }
 
 // ========================================
@@ -293,13 +317,6 @@ def handleNightMode() {
     logInfo "Executing Night mode lighting"
     def diagnostics = settings.enableDiagnostics != null ? settings.enableDiagnostics : false
     
-    // Turn off generic switches (exclude light strips to avoid conflicts)
-    if (genericSwitches) {
-        def switchesToControl = genericSwitches.findAll { it.id != lightStrip?.id && it.id != lanStrip?.id }
-        if (diagnostics) logDeviceStates(switchesToControl, "GenericSwitches-Night")
-        turnOffDevicesWithRetry(switchesToControl, "GenericSwitches")
-        logDebug "Turned off ${switchesToControl.size()} generic switches (excluded strips)"
-    }
     
     // Turn on night mode lights
     if (nightModeLights) {
@@ -355,7 +372,7 @@ def handleEveningMode() {
     executeEveningModeLighting()
 }
 
-def executeEveningModeLighting() {
+def executeEveningModeLighting(Boolean fromAdvance = false) {
     logInfo "Executing Evening mode lighting adjustments"
     def diagnostics = settings.enableDiagnostics != null ? settings.enableDiagnostics : false
     
@@ -366,12 +383,12 @@ def executeEveningModeLighting() {
         logInfo "Turned off ${nightModeLights.size()} night mode light(s) for Evening mode"
     }
     
-    // Turn on generic switches (exclude light strips to avoid conflicts)
-    if (genericSwitches) {
-        def switchesToControl = genericSwitches.findAll { it.id != lightStrip?.id && it.id != lanStrip?.id }
-        if (diagnostics) logDeviceStates(switchesToControl, "GenericSwitches-Evening")
-        turnOnDevicesWithRetry(switchesToControl, "GenericSwitches")
-        logDebug "Turned on ${switchesToControl.size()} generic switches (excluded strips)"
+    // Generic switch lists: on a real Evening mode event genericSwitchesModeHandler
+    // applies them. On the sunset advance there is no mode event yet, so apply
+    // them here as-if Evening to preserve the Evening advance timing.
+    if (fromAdvance) {
+        logInfo "Evening advance: applying generic switch lists as-if Evening mode"
+        applyGenericSwitchGroups("Evening")
     }
     
     // Set light strips with individual settings - with safe defaults
@@ -457,13 +474,6 @@ def handleMorningMode() {
     if (!holidayOn && !ptoOn) {
         logDebug "Morning conditions met (not holiday, not PTO) - turning on lights"
         
-        // Turn on generic switches (exclude light strips to avoid conflicts)
-        if (genericSwitches) {
-            def switchesToControl = genericSwitches.findAll { it.id != lightStrip?.id && it.id != lanStrip?.id }
-            if (diagnostics) logDeviceStates(switchesToControl, "GenericSwitches-Morning")
-            turnOnDevicesWithRetry(switchesToControl, "GenericSwitches")
-            logDebug "Turned on ${switchesToControl.size()} generic switches (excluded strips)"
-        }
         
         // Set light strips with individual settings - with safe defaults
         def lightStripColorInfo = resolveColor("lightStripMorningColor", "lightStripMorningCustomColor", "Soft White")
@@ -521,13 +531,9 @@ def executeDayModeLighting() {
         logInfo "Turned off ${nightModeLights.size()} night mode light(s) for Day mode"
     }
     
-    // Turn off all mode-controlled lights
-    if (genericSwitches) {
-        def switchesToControl = genericSwitches.findAll { it.id != lightStrip?.id && it.id != lanStrip?.id }
-        if (diagnostics) logDeviceStates(switchesToControl, "GenericSwitches-Day")
-        turnOffDevicesWithRetry(switchesToControl, "GenericSwitches")
-        logDebug "Turned off ${switchesToControl.size()} generic switches (excluded strips)"
-    }
+    // Generic switch lists: applied here rather than in genericSwitchesModeHandler
+    // so Day mode uses the configured dayModeDelay timing (see handleDayMode).
+    applyGenericSwitchGroups("Day")
     
     // Turn off light strips
     if (lightStrip || lanStrip) {
@@ -609,6 +615,63 @@ def specialLightsModeHandler(evt) {
         turnOffDevicesWithRetry(specialLights, "SpecialLights")
     }
 }
+
+// ========================================
+// GENERIC SWITCHES (LIST 1 & LIST 2) HANDLER
+// ========================================
+
+def genericSwitchesModeHandler(evt) {
+    String currentMode = evt ? evt.value : location.mode
+
+    // Day is applied in executeDayModeLighting() instead, so the configured
+    // dayModeDelay (handleDayMode) is preserved for the generic lists too.
+    if (currentMode == "Day") {
+        logDebug "Generic switches handler: Day deferred to executeDayModeLighting (preserves dayModeDelay)"
+        return
+    }
+
+    logDebug "Generic switches handler: current mode = ${currentMode}"
+    applyGenericSwitchGroups(currentMode)
+}
+
+def applyGenericSwitchGroups(String currentMode) {
+    applyGenericSwitchGroup(genericSwitches, genericSwitchesOnModes, genericSwitchesOffModes, "GenericSwitches1", currentMode)
+    applyGenericSwitchGroup(genericSwitches2, genericSwitches2OnModes, genericSwitches2OffModes, "GenericSwitches2", currentMode)
+}
+
+def applyGenericSwitchGroup(devices, onModes, offModes, String label, String currentMode) {
+    if (!devices) {
+        logDebug "No ${label} configured"
+        return
+    }
+
+    def diagnostics = settings.enableDiagnostics != null ? settings.enableDiagnostics : false
+
+    // Exclude light strips to avoid conflicts (same exclusion as the old hardcoded blocks)
+    def switchesToControl = (devices instanceof List ? devices : [devices]).findAll { it.id != lightStrip?.id && it.id != lanStrip?.id }
+
+    if (onModes?.contains(currentMode)) {
+        // Preserve the old Morning behavior: generics do not turn on in Morning on Holiday/PTO
+        if (currentMode == "Morning") {
+            Boolean holidayOn = holiday && holiday.currentValue("switch") == "on"
+            Boolean ptoOn = onPTO && onPTO.currentValue("switch") == "on"
+            if (holidayOn || ptoOn) {
+                logInfo "${label}: Morning ON skipped (Holiday: ${holidayOn}, PTO: ${ptoOn})"
+                return
+            }
+        }
+        if (diagnostics) logDeviceStates(switchesToControl, "${label}-${currentMode}")
+        turnOnDevicesWithRetry(switchesToControl, label)
+        logInfo "Turned ON ${switchesToControl.size()} ${label} device(s) for ${currentMode} mode"
+    } else if (offModes?.contains(currentMode)) {
+        if (diagnostics) logDeviceStates(switchesToControl, "${label}-${currentMode}")
+        turnOffDevicesWithRetry(switchesToControl, label)
+        logInfo "Turned OFF ${switchesToControl.size()} ${label} device(s) for ${currentMode} mode"
+    } else {
+        logDebug "${label}: no action for ${currentMode} mode (mode in neither ON nor OFF list)"
+    }
+}
+
 
 // ========================================
 // DESK LIGHTING HANDLERS
@@ -974,7 +1037,7 @@ def checkAndExecuteEveningAdvance() {
     // Only execute if we're not already in Evening or Night mode
     if (currentMode != "Evening" && currentMode != "Night") {
         logInfo "Executing Evening lights in advance of mode change"
-        executeEveningModeLighting()
+        executeEveningModeLighting(true)
     } else {
         logDebug "Skipping Evening advance - already in ${currentMode} mode"
     }

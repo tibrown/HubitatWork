@@ -58,10 +58,15 @@ Lights Automation Manager is a comprehensive Hubitat app that manages all automa
   - Turn ON automatically when entering Night mode
   - Turn OFF automatically when entering selected modes
   - If no modes are selected, lights remain ON across mode changes
-  - **Important**: Do not include these devices in Generic Switches to avoid conflicts
+  - **Important**: Do not include these devices in either Generic Switch list to avoid conflicts
 
-### Generic Switches & Outlets
-- **Generic Switches/Outlets**: Regular switches controlled by mode changes
+### Generic Switches & Outlets — List 1 and List 2
+- **List 1 / List 2**: Two independent groups of regular switches/outlets, each with its own **Turn ON** and **Turn OFF** mode lists (Morning, Day, Evening, Night, Away)
+- Mode in a list's ON list → group turns ON; in its OFF list → OFF; in neither → unchanged. If a mode is in both lists for a group, ON wins
+- Suggested List 1 starting point (reproduces the old hardcoded behavior): ON = Morning, Evening; OFF = Night, Day
+- **Morning**: the ON action is skipped when the Holiday or PTO switch is on
+- **Evening advance and Day delay apply to both lists**, same timing as the light strips
+- Do not put the same device in both lists, or in any other light group (Night Mode Lights, Office Lights, SpecialLights)
 
 ### Flood Lights
 Configure individual flood lights and their associated motion sensors:
@@ -263,7 +268,7 @@ This app consolidates and replaces:
 - Desk Motion: Office motion sensor
 - Desk Button: Office button
 - Main Light Strip: Living room strip
-- Generic Switches: Lamp in living room, kitchen lights
+- Generic Switches — List 1: Lamp in living room, kitchen lights
 - Modes: Morning, Day, Evening, Night
 
 ### Advanced Multi-Zone System
@@ -272,7 +277,7 @@ This app consolidates and replaces:
 **Configuration**:
 - **Desk**: Office smart bulb + motion sensor + button
 - **Strips**: Living room strip + bedroom strip  
-- **Generic Switches**: 5 lamps throughout home
+- **Generic Switches — List 1**: 5 lamps throughout home
 - **Floods**: Rear, Side, Office (each with motion sensor)
 - **Master**: Virtual "All Lights" switch + group of all lights
 - **Conditions**: PTO switch, Holiday switch
@@ -315,7 +320,7 @@ This app consolidates and replaces:
 ### Morning Lights Don't Turn On
 1. Check Holiday switch state (should be OFF)
 2. Check PTO switch state (should be OFF)
-3. Verify generic switches are configured
+3. Verify generic switch lists are configured and their ON/OFF modes include Morning
 4. Review logs for condition checks
 
 ### Emergency Lights Don't Activate
